@@ -70,10 +70,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.ai.CustomLlmClient
 import com.example.ai.GeminiAiRepository
 import com.example.data.model.ConversationMode
 import com.example.data.model.MessageRole
+import com.example.data.repository.CustomProviderStore
 import com.example.data.repository.FirestoreChatRepository
+import com.example.data.repository.PreferencesRepository
 import com.example.engine.HandsFreeVoiceEngine
 import com.example.engine.LiveSessionController
 import com.example.firebase.configureAppCheck
@@ -89,6 +92,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,7 +106,8 @@ class AssistOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
+        // Guard edge-to-edge on translucent overlay windows for Android 8 OEM compatibility
+        runCatching { enableEdgeToEdge() }
 
         val autoListen = intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) ?: false
 
@@ -124,6 +130,11 @@ class AssistOverlayActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     companion object {
         const val EXTRA_AUTO_LISTEN = "extra_auto_listen"
     }
@@ -138,7 +149,10 @@ private fun AssistOverlayContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val geminiRepo = remember { GeminiAiRepository() }
-    val chatRepo = remember { FirestoreChatRepository(context) }
+    val customLlmClient = remember { CustomLlmClient() }
+    val chatRepo = remember { FirestoreChatRepository(context.applicationContext) }
+    val preferencesRepo = remember { PreferencesRepository(context.applicationContext) }
+    val customProviderStore = remember { CustomProviderStore(context.applicationContext) }
 
     var inputText by remember { mutableStateOf("") }
     var responseText by remember { mutableStateOf("") }
@@ -193,7 +207,9 @@ private fun AssistOverlayContent(
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
         ) {
-            voiceEngine.listenOnceNow()
+            // Brief settle delay prevents Android 8 SpeechRecognizer race on translucent launch
+            delay(300L)
+            runCatching { voiceEngine.listenOnceNow() }
         }
     }
 
@@ -206,12 +222,30 @@ private fun AssistOverlayContent(
         scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    geminiRepo.streamChatReply(
-                        history = emptyList(),
-                        userPrompt = clean,
-                        attachedImage = null
-                    ) { streamed ->
-                        responseText = streamed
+                    val prefs = runCatching { preferencesRepo.preferencesFlow.first() }.getOrNull()
+                    val customProvider = prefs?.activeCustomProviderId?.let { id ->
+                        runCatching { customProviderStore.providersFlow.first() }
+                            .getOrNull()
+                            ?.firstOrNull { it.id == id }
+                    }
+                    if (customProvider != null) {
+                        customLlmClient.streamChatReply(
+                            provider = customProvider,
+                            history = emptyList(),
+                            userPrompt = clean,
+                            attachedImage = null
+                        ) { streamed ->
+                            responseText = streamed
+                        }
+                    } else {
+                        geminiRepo.streamChatReply(
+                            history = emptyList(),
+                            userPrompt = clean,
+                            attachedImage = null,
+                            selectedModel = prefs?.selectedModel ?: com.example.data.model.AiModelOption.HYDROGEN_4
+                        ) { streamed ->
+                            responseText = streamed
+                        }
                     }
                 }
                 if (reply.isNotBlank()) {

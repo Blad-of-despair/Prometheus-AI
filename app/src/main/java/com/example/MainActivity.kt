@@ -280,18 +280,20 @@ private fun AuthenticatedWorkspace(
             .fillMaxSize()
             .padding(innerPadding)
 
+        val performSignOut: () -> Unit = {
+            signOutUser(
+                credentialManager = credentialManager,
+                scope = scope,
+                beforeSignOut = { LiveSessionController.stopSession() }
+            )
+        }
+
         when (selectedTab) {
             MainDestination.CHAT -> ChatWorkspaceScreen(
                 viewModel = viewModel,
                 onOpenLiveTab = { selectedTab = MainDestination.LIVE },
                 onPreviewHomeAssist = { openHomeAssistPreview() },
-                onSignOut = {
-                    signOutUser(
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        beforeSignOut = { LiveSessionController.stopSession() }
-                    )
-                },
+                onSignOut = performSignOut,
                 modifier = contentModifier
             )
             MainDestination.LIVE -> LiveCompanionScreen(
@@ -304,6 +306,7 @@ private fun AuthenticatedWorkspace(
             MainDestination.SETUP -> DeviceSetupScreen(
                 viewModel = viewModel,
                 onPreviewHomeAssist = { openHomeAssistPreview() },
+                onSignOut = performSignOut,
                 modifier = contentModifier
             )
         }

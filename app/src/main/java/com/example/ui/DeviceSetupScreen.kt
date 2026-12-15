@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Memory
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -46,10 +49,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,17 +82,22 @@ import com.example.ui.theme.MidnightSurfaceElevated
 import com.example.ui.theme.MidnightSurfaceHigh
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.PrometheusEmber
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlin.math.roundToInt
 
 @Composable
 fun DeviceSetupScreen(
     viewModel: AssistantViewModel,
     onPreviewHomeAssist: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val currentUser = Firebase.auth.currentUser
+    var showLogoutConfirm by remember { mutableStateOf(false) }
 
     // Increment on ON_RESUME so permission statuses refresh automatically after returning from Settings
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -359,6 +369,87 @@ fun DeviceSetupScreen(
                 }
             }
         }
+
+        // Account & Log Out Card
+        item {
+            Surface(
+                color = MidnightSurface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, PrometheusEmber.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.AccountCircle,
+                            contentDescription = null,
+                            tint = ElectricIndigo,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = currentUser?.email ?: "Signed in with Google",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { showLogoutConfirm = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("setup_logout_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = PrometheusEmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Log Out", color = PrometheusEmber)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = MidnightSurface,
+            titleContentColor = InkPrimary,
+            textContentColor = InkSecondary,
+            title = { Text("Log Out") },
+            text = {
+                Text("Sign out of your Google account on this device? Your cloud chat history stays saved safely in your account.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onSignOut()
+                    },
+                    modifier = Modifier.testTag("setup_confirm_logout_button")
+                ) {
+                    Text("Log Out", color = PrometheusEmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Cancel", color = InkSecondary)
+                }
+            }
+        )
     }
 }
 

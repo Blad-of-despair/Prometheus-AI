@@ -55,10 +55,14 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -159,6 +163,8 @@ fun ChatWorkspaceScreen(
     var showModelSheet by remember { mutableStateOf(false) }
     var showAddProviderDialog by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<CustomLlmProvider?>(null) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
     var isDictating by remember { mutableStateOf(false) }
     var pendingSaveBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
@@ -370,7 +376,7 @@ fun ChatWorkspaceScreen(
                 },
                 onSignOut = {
                     scope.launch { drawerState.close() }
-                    onSignOut()
+                    showLogoutConfirm = true
                 }
             )
         }
@@ -477,6 +483,102 @@ fun ChatWorkspaceScreen(
                         contentDescription = "Start new conversation",
                         tint = InkPrimary
                     )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier.testTag("chat_more_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "Account and options menu",
+                            tint = InkPrimary
+                        )
+                    }
+
+                    val currentUser = Firebase.auth.currentUser
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        containerColor = MidnightSurfaceElevated
+                    ) {
+                        if (currentUser != null) {
+                            Column(
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .widthIn(max = 220.dp)
+                            ) {
+                                Text(
+                                    text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Signed In",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!currentUser.email.isNullOrBlank()) {
+                                    Text(
+                                        text = currentUser.email!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MidnightSurfaceHigh)
+                        }
+
+                        DropdownMenuItem(
+                            text = { Text("Select Model / Private LLM", color = InkPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Hub,
+                                    contentDescription = null,
+                                    tint = CyanAura
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                showModelSheet = true
+                            },
+                            modifier = Modifier.testTag("menu_select_model_button")
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Home Assist Pop-Up", color = InkPrimary) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.TouchApp,
+                                    contentDescription = null,
+                                    tint = PrometheusEmber
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onPreviewHomeAssist()
+                            },
+                            modifier = Modifier.testTag("menu_home_assist_button")
+                        )
+
+                        HorizontalDivider(color = MidnightSurfaceHigh)
+
+                        DropdownMenuItem(
+                            text = { Text("Log Out", color = PrometheusEmber) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = null,
+                                    tint = PrometheusEmber
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                showLogoutConfirm = true
+                            },
+                            modifier = Modifier.testTag("menu_logout_button")
+                        )
+                    }
                 }
             }
 
@@ -957,6 +1059,35 @@ fun ChatWorkspaceScreen(
             onDismiss = {
                 showAddProviderDialog = false
                 editingProvider = null
+            }
+        )
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            containerColor = MidnightSurface,
+            titleContentColor = InkPrimary,
+            textContentColor = InkSecondary,
+            title = { Text("Log Out") },
+            text = {
+                Text("Sign out of your Google account on this device? Your cloud chat history stays saved safely in your account.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onSignOut()
+                    },
+                    modifier = Modifier.testTag("confirm_logout_button")
+                ) {
+                    Text("Log Out", color = PrometheusEmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutConfirm = false }) {
+                    Text("Cancel", color = InkSecondary)
+                }
             }
         )
     }
