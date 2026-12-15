@@ -1,0 +1,6 @@
+{
+  "name": "Prometheus AI",
+  "description": "Android 8 (32-bit) compatible Gemini-style AI assistant with Home-button pop-up overlay, draggable floating window, hands-free live voice & screen casting narration, and Google Sign-In cloud-synced chat history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

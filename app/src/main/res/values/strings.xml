@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Prometheus AI</string>
+    <string name="sign_in_tagline">Gemini-class multimodal AI, live screen voice companion, and Home-button assist built for Android 8+.</string>
+    <string name="sign_in_google_cta">Sign in with Google</string>
+    <string name="chat_input_placeholder">Ask Prometheus AI...</string>
+    <string name="live_studio_title">Live Screen &amp; Voice</string>
+    <string name="device_setup_title">Android 8 &amp; Overlay Setup</string>
+</resources>
