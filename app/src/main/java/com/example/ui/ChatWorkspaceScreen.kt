@@ -108,6 +108,8 @@ import com.example.data.model.ConversationMode
 import com.example.data.model.CustomLlmProvider
 import com.example.data.model.MessageRole
 import com.example.engine.AttachedFile
+import com.example.engine.DeviceActionEngine
+import com.example.engine.DeviceActionResult
 import com.example.engine.FileAttachmentHelper
 import com.example.engine.FileReadResult
 import com.example.engine.HandsFreeVoiceEngine
@@ -167,6 +169,8 @@ fun ChatWorkspaceScreen(
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var isDictating by remember { mutableStateOf(false) }
     var pendingSaveBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingActionCommand by remember { mutableStateOf<String?>(null) }
+    val executeLocalCommandHolder = remember { mutableStateOf<(String) -> Boolean>({ false }) }
 
     val listState = rememberLazyListState()
 
@@ -174,7 +178,12 @@ fun ChatWorkspaceScreen(
         HandsFreeVoiceEngine(
             context = context.applicationContext,
             onPartialText = { partial -> if (partial.isNotBlank()) inputText = partial },
-            onFinalSpokenPrompt = { spoken -> inputText = spoken },
+            onFinalSpokenPrompt = { spoken ->
+                inputText = spoken
+                if (spoken.isNotBlank() && executeLocalCommandHolder.value(spoken)) {
+                    inputText = ""
+                }
+            },
             onListeningChanged = { isDictating = it },
             onSpeakingChanged = {},
             onVoiceError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
@@ -338,6 +347,44 @@ fun ChatWorkspaceScreen(
             Toast.makeText(context, "Microphone permission is needed for voice input.", Toast.LENGTH_SHORT).show()
         }
     }
+
+    val actionPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingActionCommand
+        pendingActionCommand = null
+        if (granted && !pending.isNullOrBlank()) {
+            executeLocalCommandHolder.value(pending)
+        } else if (!granted) {
+            Toast.makeText(context, "Permission denied. Enable it anytime in Device Setup.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun tryExecuteLocalAction(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty() || isImageGenMode || attachedBitmap != null || attachedFile != null) return false
+        return when (val action = DeviceActionEngine.tryExecuteCommand(context, clean)) {
+            is DeviceActionResult.Executed -> {
+                Toast.makeText(context, action.displayMessage, Toast.LENGTH_SHORT).show()
+                chatVoiceEngine.speak(action.spokenConfirmation)
+                true
+            }
+            is DeviceActionResult.NeedsPermission -> {
+                pendingActionCommand = clean
+                Toast.makeText(context, action.displayMessage, Toast.LENGTH_LONG).show()
+                chatVoiceEngine.speak(action.spokenPrompt)
+                actionPermissionLauncher.launch(action.permission)
+                true
+            }
+            is DeviceActionResult.Failed -> {
+                Toast.makeText(context, action.displayMessage, Toast.LENGTH_LONG).show()
+                chatVoiceEngine.speak(action.spokenMessage)
+                true
+            }
+            DeviceActionResult.NotACommand -> false
+        }
+    }
+    executeLocalCommandHolder.value = ::tryExecuteLocalAction
 
     val messages = (messagesState as? DataUiState.Success)?.data.orEmpty()
     val isBusy = composerState.isGenerating || imageGenState is ImageGenUiState.Loading
@@ -960,6 +1007,8 @@ fun ChatWorkspaceScreen(
                                     attachedFile = null
                                     if (isImageGenMode) {
                                         viewModel.generateOrEditImage(textToSend, bmpToSend)
+                                    } else if (bmpToSend == null && fileToSend == null && tryExecuteLocalAction(textToSend)) {
+                                        // Handled locally offline by DeviceActionEngine
                                     } else {
                                         viewModel.sendMessage(
                                             rawPrompt = textToSend,

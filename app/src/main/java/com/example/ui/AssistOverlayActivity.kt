@@ -77,6 +77,8 @@ import com.example.data.model.MessageRole
 import com.example.data.repository.CustomProviderStore
 import com.example.data.repository.FirestoreChatRepository
 import com.example.data.repository.PreferencesRepository
+import com.example.engine.DeviceActionEngine
+import com.example.engine.DeviceActionResult
 import com.example.engine.HandsFreeVoiceEngine
 import com.example.engine.LiveSessionController
 import com.example.firebase.configureAppCheck
@@ -161,12 +163,18 @@ private fun AssistOverlayContent(
     var isListening by remember { mutableStateOf(false) }
     var isSpeaking by remember { mutableStateOf(false) }
 
+    var pendingActionCommand by remember { mutableStateOf<String?>(null) }
+    val executeLocalCommandHolder = remember { mutableStateOf<(String) -> Boolean>({ false }) }
+
     val voiceEngine = remember {
         HandsFreeVoiceEngine(
             context = context.applicationContext,
             onPartialText = { partial -> if (partial.isNotBlank()) inputText = partial },
             onFinalSpokenPrompt = { spoken ->
                 inputText = spoken
+                if (spoken.isNotBlank() && executeLocalCommandHolder.value(spoken)) {
+                    inputText = ""
+                }
             },
             onListeningChanged = { isListening = it },
             onSpeakingChanged = { isSpeaking = it },
@@ -185,6 +193,18 @@ private fun AssistOverlayContent(
             voiceEngine.listenOnceNow()
         } else {
             errorText = "Microphone permission denied. Type your question below."
+        }
+    }
+
+    val actionPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingActionCommand
+        pendingActionCommand = null
+        if (granted && !pending.isNullOrBlank()) {
+            executeLocalCommandHolder.value(pending)
+        } else if (!granted) {
+            errorText = "Permission denied. You can enable it anytime in Device Setup."
         }
     }
 
@@ -213,9 +233,39 @@ private fun AssistOverlayContent(
         }
     }
 
+    fun tryExecuteLocalAction(prompt: String): Boolean {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return false
+        return when (val action = DeviceActionEngine.tryExecuteCommand(context, clean)) {
+            is DeviceActionResult.Executed -> {
+                errorText = null
+                responseText = action.displayMessage
+                voiceEngine.speak(action.spokenConfirmation)
+                true
+            }
+            is DeviceActionResult.NeedsPermission -> {
+                pendingActionCommand = clean
+                errorText = action.displayMessage
+                responseText = action.displayMessage
+                voiceEngine.speak(action.spokenPrompt)
+                actionPermissionLauncher.launch(action.permission)
+                true
+            }
+            is DeviceActionResult.Failed -> {
+                errorText = action.displayMessage
+                responseText = action.displayMessage
+                voiceEngine.speak(action.spokenMessage)
+                true
+            }
+            DeviceActionResult.NotACommand -> false
+        }
+    }
+    executeLocalCommandHolder.value = ::tryExecuteLocalAction
+
     fun submitPrompt(prompt: String) {
         val clean = prompt.trim()
         if (clean.isEmpty() || isLoading) return
+        if (tryExecuteLocalAction(clean)) return
         errorText = null
         responseText = ""
         isLoading = true

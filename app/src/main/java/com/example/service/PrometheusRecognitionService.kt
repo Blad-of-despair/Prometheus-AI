@@ -20,55 +20,63 @@ class PrometheusRecognitionService : RecognitionService() {
 
     override fun onStartListening(recognizerIntent: Intent?, listener: Callback?) {
         if (listener == null) return
-        val externalComponent = findExternalRecognitionComponent()
+        val externalComponent = com.example.engine.HandsFreeVoiceEngine
+            .findSafeExternalRecognitionComponents(this)
+            .firstOrNull()
         if (externalComponent == null) {
             runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
             return
         }
 
         runCatching { delegateRecognizer?.destroy() }
-        delegateRecognizer = SpeechRecognizer.createSpeechRecognizer(this, externalComponent).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    runCatching { listener.readyForSpeech(params ?: Bundle.EMPTY) }
-                }
+        delegateRecognizer = try {
+            SpeechRecognizer.createSpeechRecognizer(this, externalComponent).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        runCatching { listener.readyForSpeech(params ?: Bundle.EMPTY) }
+                    }
 
-                override fun onBeginningOfSpeech() {
-                    runCatching { listener.beginningOfSpeech() }
-                }
+                    override fun onBeginningOfSpeech() {
+                        runCatching { listener.beginningOfSpeech() }
+                    }
 
-                override fun onRmsChanged(rmsdB: Float) {
-                    runCatching { listener.rmsChanged(rmsdB) }
-                }
+                    override fun onRmsChanged(rmsdB: Float) {
+                        runCatching { listener.rmsChanged(rmsdB) }
+                    }
 
-                override fun onBufferReceived(buffer: ByteArray?) {
-                    if (buffer != null) runCatching { listener.bufferReceived(buffer) }
-                }
+                    override fun onBufferReceived(buffer: ByteArray?) {
+                        if (buffer != null) runCatching { listener.bufferReceived(buffer) }
+                    }
 
-                override fun onEndOfSpeech() {
-                    runCatching { listener.endOfSpeech() }
-                }
+                    override fun onEndOfSpeech() {
+                        runCatching { listener.endOfSpeech() }
+                    }
 
-                override fun onError(error: Int) {
-                    runCatching { listener.error(error) }
-                }
+                    override fun onError(error: Int) {
+                        runCatching { listener.error(error) }
+                    }
 
-                override fun onResults(results: Bundle?) {
-                    runCatching { listener.results(results ?: Bundle.EMPTY) }
-                }
+                    override fun onResults(results: Bundle?) {
+                        runCatching { listener.results(results ?: Bundle.EMPTY) }
+                    }
 
-                override fun onPartialResults(partialResults: Bundle?) {
-                    runCatching { listener.partialResults(partialResults ?: Bundle.EMPTY) }
-                }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        runCatching { listener.partialResults(partialResults ?: Bundle.EMPTY) }
+                    }
 
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            })
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                })
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Delegate createSpeechRecognizer failed", t)
+            runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
+            return
         }
 
         try {
             delegateRecognizer?.startListening(recognizerIntent ?: Intent())
-        } catch (e: Exception) {
-            Log.w(TAG, "Delegate recognizer failed to start: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Delegate recognizer failed to start: ${t.message}")
             runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
         }
     }
@@ -85,16 +93,6 @@ class PrometheusRecognitionService : RecognitionService() {
         runCatching { delegateRecognizer?.destroy() }
         delegateRecognizer = null
         super.onDestroy()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun findExternalRecognitionComponent(): ComponentName? {
-        val services = packageManager.queryIntentServices(Intent(SERVICE_INTERFACE), 0)
-        val match = services.firstOrNull { info ->
-            val pkg = info.serviceInfo?.packageName
-            !pkg.isNullOrBlank() && pkg != packageName
-        } ?: return null
-        return ComponentName(match.serviceInfo.packageName, match.serviceInfo.name)
     }
 
     companion object {

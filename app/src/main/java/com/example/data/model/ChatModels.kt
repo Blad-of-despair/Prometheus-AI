@@ -96,7 +96,10 @@ data class UserPreferences(
     val ttsSpeechRate: Float = 1.05f,
     val speakRepliesInChat: Boolean = false,
     val selectedModel: AiModelOption = AiModelOption.HYDROGEN_4,
-    val activeCustomProviderId: String? = null
+    val activeCustomProviderId: String? = null,
+    val wakeWordEnabled: Boolean = false,
+    val wakePhrase: String = "hello prometheus",
+    val wakeGreeting: String = "Hello master, how can I help you today?"
 )
 
 @Keep

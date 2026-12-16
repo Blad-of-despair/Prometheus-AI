@@ -39,6 +39,8 @@ import com.example.data.model.MessageRole
 import com.example.data.model.UserPreferences
 import com.example.data.repository.FirestoreChatRepository
 import com.example.data.repository.PreferencesRepository
+import com.example.engine.DeviceActionEngine
+import com.example.engine.DeviceActionResult
 import com.example.engine.HandsFreeVoiceEngine
 import com.example.engine.LiveServiceCommandBridge
 import com.example.engine.LiveSessionController
@@ -368,6 +370,65 @@ class FloatingLiveService : Service(), LiveServiceCommandBridge {
     private fun handleUserPrompt(prompt: String, includeScreen: Boolean) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return
+
+        // Execute local offline device actions (calls, app launch, Wi-Fi, flashlight, location) first
+        when (val action = DeviceActionEngine.tryExecuteCommand(this, clean)) {
+            is DeviceActionResult.Executed -> {
+                activeInferenceJob?.cancel()
+                voiceEngine.interruptSpeech()
+                LiveSessionController.appendTurn("You", isUser = true, text = clean)
+                LiveSessionController.appendTurn("Prometheus Action", isUser = false, text = action.displayMessage)
+                LiveSessionController.updateState {
+                    it.copy(
+                        lastUserPrompt = clean,
+                        livePartialTranscript = "",
+                        latestNarration = action.displayMessage,
+                        voicePhase = VoicePhase.SPEAKING,
+                        errorMessage = null
+                    )
+                }
+                voiceEngine.speak(action.spokenConfirmation)
+                serviceScope.launch {
+                    persistLiveTurn(userPrompt = clean, modelReply = action.displayMessage, hadScreen = false)
+                }
+                return
+            }
+            is DeviceActionResult.NeedsPermission -> {
+                activeInferenceJob?.cancel()
+                voiceEngine.interruptSpeech()
+                LiveSessionController.appendTurn("You", isUser = true, text = clean)
+                LiveSessionController.appendTurn("Prometheus Action", isUser = false, text = action.displayMessage)
+                LiveSessionController.updateState {
+                    it.copy(
+                        lastUserPrompt = clean,
+                        livePartialTranscript = "",
+                        latestNarration = action.displayMessage,
+                        voicePhase = VoicePhase.SPEAKING,
+                        errorMessage = action.displayMessage
+                    )
+                }
+                voiceEngine.speak(action.spokenPrompt)
+                return
+            }
+            is DeviceActionResult.Failed -> {
+                activeInferenceJob?.cancel()
+                voiceEngine.interruptSpeech()
+                LiveSessionController.appendTurn("You", isUser = true, text = clean)
+                LiveSessionController.appendTurn("Prometheus Action", isUser = false, text = action.displayMessage)
+                LiveSessionController.updateState {
+                    it.copy(
+                        lastUserPrompt = clean,
+                        livePartialTranscript = "",
+                        latestNarration = action.displayMessage,
+                        voicePhase = VoicePhase.SPEAKING,
+                        errorMessage = action.displayMessage
+                    )
+                }
+                voiceEngine.speak(action.spokenMessage)
+                return
+            }
+            DeviceActionResult.NotACommand -> Unit
+        }
 
         activeInferenceJob?.cancel()
         activeInferenceJob = serviceScope.launch {

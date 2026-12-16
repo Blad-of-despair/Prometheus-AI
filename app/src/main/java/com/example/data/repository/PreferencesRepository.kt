@@ -29,6 +29,9 @@ class PreferencesRepository(private val context: Context) {
         val SPEAK_CHAT_REPLIES = booleanPreferencesKey("speak_chat_replies")
         val SELECTED_MODEL = stringPreferencesKey("selected_model")
         val ACTIVE_CUSTOM_PROVIDER_ID = stringPreferencesKey("active_custom_provider_id")
+        val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val WAKE_PHRASE = stringPreferencesKey("wake_phrase")
+        val WAKE_GREETING = stringPreferencesKey("wake_greeting")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.applicationContext.prometheusDataStore.data.map { prefs ->
@@ -39,7 +42,11 @@ class PreferencesRepository(private val context: Context) {
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 1.05f).coerceIn(0.75f, 1.5f),
             speakRepliesInChat = prefs[Keys.SPEAK_CHAT_REPLIES] ?: false,
             selectedModel = AiModelOption.fromRaw(prefs[Keys.SELECTED_MODEL]),
-            activeCustomProviderId = prefs[Keys.ACTIVE_CUSTOM_PROVIDER_ID]?.takeIf { it.isNotBlank() }
+            activeCustomProviderId = prefs[Keys.ACTIVE_CUSTOM_PROVIDER_ID]?.takeIf { it.isNotBlank() },
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
+            wakePhrase = prefs[Keys.WAKE_PHRASE]?.takeIf { it.isNotBlank() } ?: "hello prometheus",
+            wakeGreeting = prefs[Keys.WAKE_GREETING]?.takeIf { it.isNotBlank() }
+                ?: "Hello master, how can I help you today?"
         )
     }
 
@@ -81,6 +88,26 @@ class PreferencesRepository(private val context: Context) {
             } else {
                 it[Keys.ACTIVE_CUSTOM_PROVIDER_ID] = providerId
             }
+        }
+    }
+
+    suspend fun setWakeWordEnabled(enabled: Boolean) {
+        context.applicationContext.prometheusDataStore.edit {
+            it[Keys.WAKE_WORD_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setWakePhrase(phrase: String) {
+        val cleaned = phrase.trim().ifBlank { "hello prometheus" }
+        context.applicationContext.prometheusDataStore.edit {
+            it[Keys.WAKE_PHRASE] = cleaned
+        }
+    }
+
+    suspend fun setWakeGreeting(greeting: String) {
+        val cleaned = greeting.trim().ifBlank { "Hello master, how can I help you today?" }
+        context.applicationContext.prometheusDataStore.edit {
+            it[Keys.WAKE_GREETING] = cleaned
         }
     }
 }

@@ -29,10 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -119,11 +122,32 @@ fun DeviceSetupScreen(
         ActivityResultContracts.RequestPermission()
     ) { refreshTick++ }
 
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
+
+    val callPhoneLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshTick++ }
+
     val hasOverlay = remember(refreshTick) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(context) else true
     }
     val hasMic = remember(refreshTick) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasContacts = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasCallPhone = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasLocation = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
     val hasNotif = remember(refreshTick) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -248,6 +272,48 @@ fun DeviceSetupScreen(
                 primaryButtonLabel = if (hasMic) "Microphone Ready" else "Allow Microphone",
                 primaryTestTag = "setup_mic_permission_button",
                 onPrimaryClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+            )
+        }
+
+        // 3b. Contacts for Voice Calling by Name
+        item {
+            SetupActionCard(
+                icon = Icons.Filled.Contacts,
+                title = "Contacts (Call by Name)",
+                description = "Allows saying \"call Mom\" or \"call Abhishek\" to find saved contacts offline.",
+                isReady = hasContacts,
+                statusLabel = if (hasContacts) "Granted" else "Optional",
+                primaryButtonLabel = if (hasContacts) "Contacts Ready" else "Allow Contacts",
+                primaryTestTag = "setup_contacts_permission_button",
+                onPrimaryClick = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }
+            )
+        }
+
+        // 3c. Direct Phone Calling
+        item {
+            SetupActionCard(
+                icon = Icons.Filled.Phone,
+                title = "Direct Phone Calling",
+                description = "Places calls immediately when you say \"call 9235073789\". Without it, opens the dialer pre-filled.",
+                isReady = hasCallPhone,
+                statusLabel = if (hasCallPhone) "Granted" else "Optional",
+                primaryButtonLabel = if (hasCallPhone) "Calling Ready" else "Allow Phone Calls",
+                primaryTestTag = "setup_call_phone_permission_button",
+                onPrimaryClick = { callPhoneLauncher.launch(Manifest.permission.CALL_PHONE) }
+            )
+        }
+
+        // 3d. Location Access
+        item {
+            SetupActionCard(
+                icon = Icons.Filled.LocationOn,
+                title = "Location Status & Coordinates",
+                description = "Lets you ask \"where am I\" or check GPS status offline. Opening Location settings works without permission.",
+                isReady = hasLocation,
+                statusLabel = if (hasLocation) "Granted" else "Optional",
+                primaryButtonLabel = if (hasLocation) "Location Ready" else "Allow Location",
+                primaryTestTag = "setup_location_permission_button",
+                onPrimaryClick = { locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
             )
         }
 

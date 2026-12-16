@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureAppCheck(this, intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_LIVE_TAB, false)) {
             openLiveOnStart = true
         }
@@ -211,6 +212,35 @@ private fun AuthenticatedWorkspace(
         projectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
+    val floatVoicePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val hasMic = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            FloatingLiveService.startFloatingVoiceOnly(context)
+        } else {
+            Toast.makeText(context, "Microphone permission is required for floating voice.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchFloatingVoiceWithPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            floatVoicePermLauncher.launch(needed.toTypedArray())
+        } else {
+            FloatingLiveService.startFloatingVoiceOnly(context)
+        }
+    }
+
     fun launchScreenCastFlow(floatImmediately: Boolean) {
         pendingFloatOnCastStart = floatImmediately
         val needed = mutableListOf<String>()
@@ -297,9 +327,13 @@ private fun AuthenticatedWorkspace(
                 modifier = contentModifier
             )
             MainDestination.LIVE -> LiveCompanionScreen(
+                viewModel = viewModel,
                 onRequestScreenCast = { floatImmediately -> launchScreenCastFlow(floatImmediately) },
                 onStartFloatingVoiceOnly = {
-                    FloatingLiveService.startFloatingVoiceOnly(context)
+                    launchFloatingVoiceWithPermissions()
+                },
+                onStartWakeWordStandby = {
+                    FloatingLiveService.startWakeWordStandby(context)
                 },
                 modifier = contentModifier
             )

@@ -1,12 +1,18 @@
 package com.example.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -29,14 +35,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
@@ -55,7 +63,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -63,8 +73,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.engine.LiveSessionController
@@ -72,6 +85,7 @@ import com.example.engine.VoicePhase
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanAura
 import com.example.ui.theme.ElectricIndigo
+import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.MidnightSurface
@@ -79,21 +93,55 @@ import com.example.ui.theme.MidnightSurfaceElevated
 import com.example.ui.theme.MidnightSurfaceHigh
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.PrometheusEmber
+import kotlin.math.PI
+import kotlin.math.sin
 
 @Composable
 fun LiveCompanionScreen(
+    viewModel: AssistantViewModel,
     onRequestScreenCast: (launchFloatingImmediately: Boolean) -> Unit,
     onStartFloatingVoiceOnly: () -> Unit,
+    onStartWakeWordStandby: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val liveState by LiveSessionController.state.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
 
     val canDrawOverlays = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         Settings.canDrawOverlays(context)
     } else {
         true
     }
+
+    val wakePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val hasMic = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            onStartWakeWordStandby()
+        }
+    }
+
+    fun launchWakeStandbyWithPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            wakePermLauncher.launch(needed.toTypedArray())
+        } else {
+            onStartWakeWordStandby()
+        }
+    }
+
+    val isSleepingStandby = liveState.isWakeWordStandby && !liveState.isAwakeFromWakeWord
 
     LazyColumn(
         modifier = modifier
@@ -114,25 +162,30 @@ fun LiveCompanionScreen(
                         color = InkPrimary
                     )
                     Text(
-                        text = if (liveState.isCastingScreen) {
-                            "Watching screen & listening hands-free"
-                        } else {
-                            "Cast your screen to dictate & discuss anything live"
+                        text = when {
+                            liveState.isCastingScreen -> "Watching screen & listening hands-free"
+                            isSleepingStandby -> "Wake standby active • Say \"${preferences.wakePhrase}\""
+                            liveState.isFloatingHudVisible -> "Floating voice orb & hands-free actions active"
+                            else -> "Cast your screen or say \"${preferences.wakePhrase}\" from anywhere"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (liveState.isCastingScreen) CyanAura else InkSecondary
+                        color = if (liveState.isAnyLiveModeActive) CyanAura else InkSecondary
                     )
                 }
 
-                if (liveState.isCastingScreen) {
+                if (liveState.isAnyLiveModeActive) {
                     Surface(
-                        color = CyanAura.copy(alpha = 0.18f),
+                        color = if (isSleepingStandby) ElectricIndigo.copy(alpha = 0.22f) else CyanAura.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = "LIVE",
+                            text = when {
+                                liveState.isCastingScreen -> "LIVE"
+                                isSleepingStandby -> "STANDBY"
+                                else -> "AWAKE"
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = CyanAura,
+                            color = if (isSleepingStandby) ElectricIndigo else CyanAura,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -140,51 +193,167 @@ fun LiveCompanionScreen(
             }
         }
 
-        // Reactive Canvas Prometheus Orb
+        // Reactive Canvas Prometheus Orb + Real-Time Animated Audio Waveform Visualizer
         item {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(216.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(MidnightSurface)
-                    .border(1.dp, MidnightSurfaceHigh, RoundedCornerShape(28.dp))
+                    .border(
+                        width = 1.dp,
+                        color = when {
+                            liveState.voicePhase == VoicePhase.LISTENING && !isSleepingStandby -> CyanAura.copy(alpha = 0.55f)
+                            liveState.voicePhase == VoicePhase.SPEAKING -> PrometheusEmber.copy(alpha = 0.55f)
+                            isSleepingStandby -> ElectricIndigo.copy(alpha = 0.5f)
+                            else -> MidnightSurfaceHigh
+                        },
+                        shape = RoundedCornerShape(28.dp)
+                    )
                     .clickable {
-                        if (liveState.isCastingScreen) {
+                        if (liveState.isAnyLiveModeActive) {
                             LiveSessionController.triggerListenNow()
                         } else {
                             onRequestScreenCast(false)
                         }
                     }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("live_reactive_orb"),
-                contentAlignment = Alignment.Center
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ReactivePrometheusOrb(
                     phase = liveState.voicePhase,
-                    isActive = liveState.isCastingScreen || liveState.isFloatingHudVisible
+                    isActive = liveState.isAnyLiveModeActive,
+                    micLevel = liveState.micRmsLevel
                 )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)
-                ) {
-                    val phaseLabel = when (liveState.voicePhase) {
-                        VoicePhase.LISTENING -> "LISTENING HANDS-FREE"
-                        VoicePhase.ANALYZING -> "READING YOUR SCREEN..."
-                        VoicePhase.SPEAKING -> "SPEAKING ALOUD"
-                        VoicePhase.ERROR -> "ATTENTION NEEDED"
-                        VoicePhase.IDLE -> if (liveState.isCastingScreen) "TAP ORB TO ASK" else "TAP TO START LIVE SCREEN"
+
+                Spacer(Modifier.height(8.dp))
+
+                // Real-time animated audio waveform visualizer
+                LiveAudioWaveformVisualizer(
+                    bars = liveState.waveformBars,
+                    phase = liveState.voicePhase,
+                    isMicMuted = liveState.isMicMuted,
+                    isStandbySleeping = isSleepingStandby,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("live_audio_waveform")
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                val phaseLabel = when {
+                    isSleepingStandby && liveState.voicePhase == VoicePhase.LISTENING ->
+                        "WAKE STANDBY • SAY \"${preferences.wakePhrase.uppercase()}\""
+                    liveState.voicePhase == VoicePhase.LISTENING ->
+                        "LISTENING • MIC LEVEL ${(liveState.micRmsLevel * 100).toInt()}%"
+                    liveState.voicePhase == VoicePhase.ANALYZING -> "THINKING & ANALYZING..."
+                    liveState.voicePhase == VoicePhase.SPEAKING -> "SPEAKING ALOUD"
+                    liveState.voicePhase == VoicePhase.ERROR -> "ATTENTION NEEDED"
+                    liveState.isAnyLiveModeActive -> "TAP ORB TO SPEAK"
+                    else -> "TAP TO START LIVE SCREEN"
+                }
+                Text(
+                    text = phaseLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                    color = when {
+                        isSleepingStandby -> ElectricIndigo
+                        liveState.voicePhase == VoicePhase.LISTENING -> CyanAura
+                        liveState.voicePhase == VoicePhase.ANALYZING -> ElectricIndigo
+                        liveState.voicePhase == VoicePhase.SPEAKING -> PrometheusEmber
+                        liveState.voicePhase == VoicePhase.ERROR -> CoralError
+                        else -> InkSecondary
                     }
-                    Text(
-                        text = phaseLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = when (liveState.voicePhase) {
-                            VoicePhase.LISTENING -> CyanAura
-                            VoicePhase.ANALYZING -> ElectricIndigo
-                            VoicePhase.SPEAKING -> PrometheusEmber
-                            VoicePhase.ERROR -> CoralError
-                            VoicePhase.IDLE -> InkSecondary
-                        }
+                )
+            }
+        }
+
+        // Custom Wake-Word Standby Card ("Hello Prometheus!")
+        item {
+            Surface(
+                color = MidnightSurfaceElevated,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = if (liveState.isWakeWordStandby) EmeraldSuccess.copy(alpha = 0.55f) else ElectricIndigo.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(20.dp)
                     )
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Hearing,
+                            contentDescription = null,
+                            tint = if (liveState.isWakeWordStandby) EmeraldSuccess else CyanAura,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Wake Word: \"${preferences.wakePhrase}\"",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = InkPrimary
+                            )
+                            Text(
+                                text = "Opens floating orb & greets: \"${preferences.wakeGreeting}\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (liveState.isWakeWordStandby) {
+                                    LiveSessionController.stopSession()
+                                } else {
+                                    launchWakeStandbyWithPermissions()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_wake_word_toggle_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (liveState.isWakeWordStandby) CoralError.copy(alpha = 0.22f) else CyanAura,
+                                contentColor = if (liveState.isWakeWordStandby) CoralError else MidnightVoid
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isWakeWordStandby) Icons.Filled.Stop else Icons.Filled.Hearing,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (liveState.isWakeWordStandby) "Stop Wake Listener" else "Start \"Hello Prometheus\"",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+
+                        if (liveState.isWakeWordStandby && liveState.isAwakeFromWakeWord) {
+                            OutlinedButton(
+                                onClick = { LiveSessionController.returnToWakeStandby() },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("live_return_standby_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("Standby")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -207,7 +376,7 @@ fun LiveCompanionScreen(
                             text = if (liveState.livePartialTranscript.isNotBlank()) {
                                 "Hearing: \"${liveState.livePartialTranscript}\""
                             } else {
-                                "Live Narration"
+                                "Live Narration & Voice Actions"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (liveState.livePartialTranscript.isNotBlank()) CyanAura else PrometheusEmber
@@ -215,7 +384,7 @@ fun LiveCompanionScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = liveState.latestNarration.ifBlank {
-                                "Start screen casting to let Prometheus AI see your screen, answer spoken questions, and dictate changes in real time."
+                                "Start Live Screen or Wake Standby. You can also say \"Open YouTube\", \"Call Mom\", or \"Call 9235073789\"."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = InkPrimary
@@ -248,7 +417,7 @@ fun LiveCompanionScreen(
 
         // Primary Action Controls
         item {
-            if (!liveState.isCastingScreen) {
+            if (!liveState.isAnyLiveModeActive) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { onRequestScreenCast(false) },
@@ -315,21 +484,40 @@ fun LiveCompanionScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
-                            onClick = { LiveSessionController.narrateScreenNow() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("live_read_screen_now_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricIndigo,
-                                contentColor = MidnightVoid
-                            )
-                        ) {
-                            Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Read Screen Now")
+                        if (liveState.isCastingScreen) {
+                            Button(
+                                onClick = { LiveSessionController.narrateScreenNow() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("live_read_screen_now_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricIndigo,
+                                    contentColor = MidnightVoid
+                                )
+                            ) {
+                                Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Read Screen Now")
+                            }
+                        } else {
+                            Button(
+                                onClick = { LiveSessionController.triggerListenNow() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("live_speak_now_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricIndigo,
+                                    contentColor = MidnightVoid
+                                )
+                            ) {
+                                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Speak Command")
+                            }
                         }
 
                         FilledTonalButton(
@@ -397,43 +585,85 @@ fun LiveCompanionScreen(
                         }
                     }
 
-                    // Auto-Narrate Screen Changes Toggle Card
-                    Surface(
-                        color = MidnightSurface,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, MidnightSurfaceHigh, RoundedCornerShape(16.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    if (liveState.isCastingScreen) {
+                        // Auto-Narrate Screen Changes Toggle Card
+                        Surface(
+                            color = MidnightSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MidnightSurfaceHigh, RoundedCornerShape(16.dp))
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.RecordVoiceOver,
-                                contentDescription = null,
-                                tint = CyanAura
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Auto-Narrate Screen Changes",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = InkPrimary
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = CyanAura
                                 )
-                                Text(
-                                    text = "Automatically speaks aloud when something new appears on screen",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = InkSecondary
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Auto-Narrate Screen Changes",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = InkPrimary
+                                    )
+                                    Text(
+                                        text = "Automatically speaks aloud when something new appears on screen",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = InkSecondary
+                                    )
+                                }
+                                Switch(
+                                    checked = liveState.isAutoNarrateOn,
+                                    onCheckedChange = { LiveSessionController.toggleAutoNarrate() },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = MidnightVoid, checkedTrackColor = CyanAura),
+                                    modifier = Modifier.testTag("live_auto_narrate_switch")
                                 )
                             }
-                            Switch(
-                                checked = liveState.isAutoNarrateOn,
-                                onCheckedChange = { LiveSessionController.toggleAutoNarrate() },
-                                colors = SwitchDefaults.colors(checkedThumbColor = MidnightVoid, checkedTrackColor = CyanAura),
-                                modifier = Modifier.testTag("live_auto_narrate_switch")
-                            )
                         }
+                    }
+                }
+            }
+        }
+
+        // Quick Voice Action Hints (App Opening & Calling)
+        item {
+            Surface(
+                color = MidnightSurface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MidnightSurfaceHigh, RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Hands-Free Android Actions",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Call, contentDescription = null, tint = CyanAura, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Say \"Call Mom\", \"Call Abhishek\", or \"Call 9235073789\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = PrometheusEmber, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Say \"Open YouTube\", \"Open WhatsApp\", or \"Open Settings\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkSecondary
+                        )
                     }
                 }
             }
@@ -472,7 +702,7 @@ fun LiveCompanionScreen(
         } else {
             item {
                 Text(
-                    text = "Tip: Tap 'Cast + Float HUD', then press Home and open YouTube, Settings, or Chrome — Prometheus floats as a tiny glowing orb and narrates or answers your voice questions live.",
+                    text = "Tip: Start \"Hello Prometheus\" Standby and press Home. Say \"Hello Prometheus\" from any app to pop open the floating orb and give voice commands.",
                     style = MaterialTheme.typography.bodySmall,
                     color = InkSecondary,
                     textAlign = TextAlign.Center,
@@ -485,21 +715,122 @@ fun LiveCompanionScreen(
     }
 }
 
+/**
+ * Animated real-time audio waveform visualizer powered by SpeechRecognizer RMS input.
+ */
+@Composable
+fun LiveAudioWaveformVisualizer(
+    bars: List<Float>,
+    phase: VoicePhase,
+    isMicMuted: Boolean,
+    isStandbySleeping: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "waveform_motion")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "waveform_phase"
+    )
+
+    val gradientColors = when {
+        isMicMuted -> listOf(MidnightSurfaceHigh, MidnightSurfaceHigh)
+        isStandbySleeping -> listOf(ElectricIndigo, CyanAura.copy(alpha = 0.7f), ElectricIndigo)
+        phase == VoicePhase.LISTENING -> listOf(CyanAura, ElectricIndigo, CyanAura)
+        phase == VoicePhase.SPEAKING -> listOf(PrometheusEmber, ElectricIndigo, PrometheusEmber)
+        phase == VoicePhase.ANALYZING -> listOf(ElectricIndigo, CyanAura, ElectricIndigo)
+        phase == VoicePhase.ERROR -> listOf(CoralError, PrometheusEmber)
+        else -> listOf(MidnightSurfaceHigh, ElectricIndigo.copy(alpha = 0.5f), MidnightSurfaceHigh)
+    }
+
+    Canvas(
+        modifier = modifier.semantics {
+            contentDescription = when {
+                isMicMuted -> "Microphone muted waveform"
+                phase == VoicePhase.LISTENING -> "Active microphone audio waveform"
+                phase == VoicePhase.SPEAKING -> "Prometheus speaking waveform"
+                else -> "Audio waveform idle"
+            }
+        }
+    ) {
+        val count = bars.size.coerceAtLeast(1)
+        val centerY = size.height / 2f
+        val slotWidth = size.width / count
+        val barWidth = (slotWidth * 0.52f).coerceAtLeast(3.dp.toPx())
+        val cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val maxHalfHeight = (size.height * 0.44f).coerceAtLeast(4f)
+
+        // Subtle horizon baseline
+        drawLine(
+            color = MidnightSurfaceHigh.copy(alpha = 0.85f),
+            start = Offset(0f, centerY),
+            end = Offset(size.width, centerY),
+            strokeWidth = 1.5.dp.toPx()
+        )
+
+        val brush = Brush.horizontalGradient(colors = gradientColors)
+
+        for (i in 0 until count) {
+            val rawSample = bars[i].coerceIn(0.08f, 1f)
+            // Center weighting creates a pleasing symmetrical equalizer envelope
+            val normalizedPos = (i.toFloat() / (count - 1).coerceAtLeast(1)) * 2f - 1f
+            val envelope = (1f - 0.35f * normalizedPos * normalizedPos).coerceIn(0.45f, 1f)
+
+            val amplitude = when {
+                isMicMuted -> 0.08f
+                isStandbySleeping && phase == VoicePhase.LISTENING -> {
+                    val ambient = 0.14f + 0.16f * ((sin(wavePhase + i * 0.42f) + 1f) * 0.5f)
+                    maxOf(rawSample * 0.55f, ambient) * envelope
+                }
+                phase == VoicePhase.LISTENING -> {
+                    val microMotion = 0.06f * ((sin(wavePhase * 1.5f + i * 0.55f) + 1f) * 0.5f)
+                    ((rawSample + microMotion) * envelope).coerceIn(0.10f, 1f)
+                }
+                phase == VoicePhase.SPEAKING -> {
+                    val speakWave = 0.24f + 0.56f * ((sin(wavePhase * 2f + i * 0.52f) + 1f) * 0.5f)
+                    (speakWave * envelope).coerceIn(0.12f, 1f)
+                }
+                phase == VoicePhase.ANALYZING -> {
+                    val scan = 0.18f + 0.34f * ((sin(wavePhase * 1.4f + i * 0.38f) + 1f) * 0.5f)
+                    (scan * envelope).coerceIn(0.10f, 1f)
+                }
+                else -> 0.10f * envelope
+            }
+
+            val barHeight = (maxHalfHeight * 2f * amplitude).coerceAtLeast(4.dp.toPx())
+            val x = i * slotWidth + (slotWidth - barWidth) / 2f
+            val y = centerY - barHeight / 2f
+
+            drawRoundRect(
+                brush = brush,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, barHeight),
+                cornerRadius = cornerRadius
+            )
+        }
+    }
+}
+
 @Composable
 private fun ReactivePrometheusOrb(
     phase: VoicePhase,
-    isActive: Boolean
+    isActive: Boolean,
+    micLevel: Float
 ) {
     val transition = rememberInfiniteTransition(label = "orb_pulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
+    val basePulse by transition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
             animation = tween(
                 durationMillis = when (phase) {
                     VoicePhase.SPEAKING -> 650
                     VoicePhase.ANALYZING -> 900
-                    VoicePhase.LISTENING -> 1400
+                    VoicePhase.LISTENING -> 1250
                     else -> 2200
                 },
                 easing = FastOutSlowInEasing
@@ -508,6 +839,13 @@ private fun ReactivePrometheusOrb(
         ),
         label = "pulse_scale"
     )
+
+    val animatedMicBoost by animateFloatAsState(
+        targetValue = if (phase == VoicePhase.LISTENING) micLevel * 0.24f else 0f,
+        animationSpec = tween(durationMillis = 90),
+        label = "mic_boost"
+    )
+    val pulse = (basePulse + animatedMicBoost).coerceIn(0.88f, 1.32f)
 
     val coreColor = when (phase) {
         VoicePhase.LISTENING -> CyanAura
@@ -518,16 +856,16 @@ private fun ReactivePrometheusOrb(
     }
 
     Box(
-        modifier = Modifier.size(144.dp),
+        modifier = Modifier.size(128.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val maxRadius = (size.minDimension / 2f) * pulse
+            val maxRadius = (size.minDimension / 2f) * (pulse * 0.88f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        coreColor.copy(alpha = 0.50f),
+                        coreColor.copy(alpha = 0.54f),
                         PrometheusEmber.copy(alpha = 0.18f),
                         Color.Transparent
                     ),
@@ -555,7 +893,7 @@ private fun ReactivePrometheusOrb(
             imageVector = Icons.Filled.AutoAwesome,
             contentDescription = null,
             tint = MidnightVoid,
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(26.dp)
         )
     }
 }

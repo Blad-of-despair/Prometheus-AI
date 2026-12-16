@@ -234,9 +234,10 @@ class AssistantViewModel(
                 }
 
                 // Stream response from either the selected private LLM provider or built-in Firebase AI Logic
+                var inlineGeneratedBitmaps: List<Bitmap> = emptyList()
                 val fullReply = withContext(Dispatchers.IO) {
                     if (activeCustomProvider != null) {
-                        customLlmClient.streamChatReply(
+                        val customResult = customLlmClient.streamChatWithImages(
                             provider = activeCustomProvider,
                             history = existingHistory,
                             userPrompt = effectivePrompt,
@@ -248,6 +249,8 @@ class AssistantViewModel(
                                 streamingReply = partial
                             )
                         }
+                        inlineGeneratedBitmaps = customResult.generatedImages
+                        customResult.text
                     } else {
                         geminiRepo.streamChatReply(
                             history = existingHistory,
@@ -264,10 +267,37 @@ class AssistantViewModel(
                     }
                 }
 
-                if (fullReply.isBlank()) {
+                if (inlineGeneratedBitmaps.isNotEmpty()) {
+                    val newItems = inlineGeneratedBitmaps.map { bmp ->
+                        GeneratedImageItem(
+                            id = ++generatedImageCounter,
+                            prompt = effectivePrompt,
+                            isEdit = attachedImage != null,
+                            bitmap = bmp
+                        )
+                    }
+                    _sessionGeneratedImages.update { (it + newItems).takeLast(8) }
+                }
+
+                val finalReplyText = when {
+                    fullReply.isNotBlank() -> fullReply
+                    inlineGeneratedBitmaps.isNotEmpty() -> {
+                        val providerLabel = activeCustomProvider?.let { "${it.name} (${it.modelId})" } ?: "Prometheus AI"
+                        "Generated ${inlineGeneratedBitmaps.size} image(s) via $providerLabel."
+                    }
+                    else -> ""
+                }
+
+                if (finalReplyText.isBlank()) {
+                    val emptyMsg = if (activeCustomProvider != null) {
+                        "${activeCustomProvider.name} (${activeCustomProvider.modelId}) returned an empty response. " +
+                            "If this is an image model, switch to the Create Image chip below."
+                    } else {
+                        "Prometheus AI returned an empty response. Please try again."
+                    }
                     _composerState.value = ChatComposerState(
                         isGenerating = false,
-                        errorMessage = "Prometheus AI returned an empty response. Please try again."
+                        errorMessage = emptyMsg
                     )
                     return@launch
                 }
@@ -276,7 +306,7 @@ class AssistantViewModel(
                 val modelWrite = chatRepo.appendMessage(
                     conversationId = conversationId,
                     role = MessageRole.MODEL,
-                    text = fullReply,
+                    text = finalReplyText,
                     hadScreenContext = false,
                     hadImageAttachment = false
                 )
@@ -287,11 +317,11 @@ class AssistantViewModel(
                 _composerState.value = ChatComposerState(
                     isGenerating = false,
                     streamingReply = "",
-                    lastCompletedReply = fullReply
+                    lastCompletedReply = finalReplyText
                 )
 
                 if (preferences.value.speakRepliesInChat) {
-                    onReplyReadyToSpeak(fullReply)
+                    onReplyReadyToSpeak(finalReplyText)
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Gemini streaming timed out", e)
@@ -314,9 +344,18 @@ class AssistantViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Chat generation failed", e)
+                val rawMsg = e.localizedMessage ?: "Generation failed."
+                val lowerMsg = rawMsg.lowercase()
+                val friendlyMsg = if (activeCustomProvider == null &&
+                    ("app check" in lowerMsg || "appcheck" in lowerMsg || "403" in lowerMsg || "attestation" in lowerMsg)
+                ) {
+                    "Firebase App Check rejected this device's token ($rawMsg). Open Android 8 Setup -> Firebase App Check to copy/register this phone's debug token in Firebase Console, or switch to your Private Provider (e.g. OmniRoute) in the model selector."
+                } else {
+                    rawMsg
+                }
                 _composerState.value = ChatComposerState(
                     isGenerating = false,
-                    errorMessage = e.localizedMessage ?: "Generation failed."
+                    errorMessage = friendlyMsg
                 )
             }
         }
@@ -345,6 +384,9 @@ class AssistantViewModel(
 
         val effectivePrompt = prompt.ifEmpty { "Enhance and creatively restyle this image." }
         val isEdit = sourceImage != null
+        val activeCustomProvider = preferences.value.activeCustomProviderId?.let { id ->
+            customProviders.value.firstOrNull { it.id == id }
+        }
 
         viewModelScope.launch {
             _imageGenState.value = ImageGenUiState.Loading(effectivePrompt, isEdit)
@@ -370,11 +412,24 @@ class AssistantViewModel(
                     )
                 }
 
+                var providerErrorDetail: String? = null
+                var providerCaption: String? = null
                 val generatedBitmap = withContext(Dispatchers.IO) {
-                    geminiRepo.generateOrEditImage(
-                        prompt = effectivePrompt,
-                        sourceImage = sourceImage
-                    )
+                    if (activeCustomProvider != null) {
+                        val customRes = customLlmClient.generateOrEditImage(
+                            provider = activeCustomProvider,
+                            prompt = effectivePrompt,
+                            sourceImage = sourceImage
+                        )
+                        providerErrorDetail = customRes.diagnosticError
+                        providerCaption = customRes.textFeedback
+                        customRes.bitmap
+                    } else {
+                        geminiRepo.generateOrEditImage(
+                            prompt = effectivePrompt,
+                            sourceImage = sourceImage
+                        )
+                    }
                 }
 
                 if (generatedBitmap != null) {
@@ -389,28 +444,31 @@ class AssistantViewModel(
                     _imageGenState.value = ImageGenUiState.Success(generatedBitmap, effectivePrompt)
 
                     if (conversationId != null) {
+                        val viaLabel = activeCustomProvider?.let { " via ${it.name} (${it.modelId})" } ?: ""
+                        val captionLine = providerCaption?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: ""
                         chatRepo.appendMessage(
                             conversationId = conversationId,
                             role = MessageRole.MODEL,
-                            text = "Generated image for: \"$effectivePrompt\"",
+                            text = "Generated image$viaLabel for: \"$effectivePrompt\"$captionLine",
                             hadScreenContext = false,
                             hadImageAttachment = false
                         )
                     }
                 } else {
                     _imageGenState.value = ImageGenUiState.Error(
-                        "No image was returned by the model. Try rephrasing your prompt."
+                        providerErrorDetail
+                            ?: "No image was returned by the model. Try rephrasing your prompt."
                     )
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Image generation timed out after 60s", e)
+                Log.e(TAG, "Image generation timed out", e)
                 _imageGenState.value = ImageGenUiState.Error(
-                    "Image generation timed out after 60 seconds. Please try again."
+                    "Image generation timed out. Please try again."
                 )
             } catch (e: QuotaExceededException) {
                 Log.e(TAG, "Image generation quota exceeded", e)
                 _imageGenState.value = ImageGenUiState.Error(
-                    "Image generation quota exceeded or requires the Firebase Blaze plan. Please check your Firebase billing/quota."
+                    "Built-in Nano Banana requires the Firebase Blaze plan. Tap the model selector at the top to switch to your private provider (e.g. OmniRoute) for image generation."
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -459,6 +517,18 @@ class AssistantViewModel(
 
     fun updateSelectedModel(model: AiModelOption) {
         viewModelScope.launch { preferencesRepo.setSelectedModel(model) }
+    }
+
+    fun updateWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepo.setWakeWordEnabled(enabled) }
+    }
+
+    fun updateWakePhrase(phrase: String) {
+        viewModelScope.launch { preferencesRepo.setWakePhrase(phrase) }
+    }
+
+    fun updateWakeGreeting(greeting: String) {
+        viewModelScope.launch { preferencesRepo.setWakeGreeting(greeting) }
     }
 
     fun selectCustomProvider(providerId: String) {
